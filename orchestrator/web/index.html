@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Orchestrator: AI agents that plan, code and review together while you watch.">
+  <title>Orchestrator — Describe a project. Your agents build it.</title>
+  <script>document.documentElement.classList.add('anim')</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,100..900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="stage">
+  <!-- Mixkit free stock video, streamed from their server -->
+  <video class="stage-video" autoplay muted loop playsinline
+         poster="https://assets.mixkit.co/videos/4132/4132-thumb-720-0.jpg"
+         src="https://assets.mixkit.co/videos/4132/4132-1080.mp4"></video>
+
+  <div class="frame">
+    <header class="nav">
+      <button class="brand" data-view="home" aria-label="Orchestrator home">
+        <svg class="mark" viewBox="0 0 34 34" aria-hidden="true">
+          <circle cx="17" cy="17" r="17" fill="#9C86CE"/>
+          <circle cx="17" cy="17" r="8.6" fill="#fff"/>
+          <circle cx="17" cy="17" r="3.7" fill="#151519"/>
+        </svg>
+        <span>Orchestrator</span>
+      </button>
+      <nav class="links">
+        <button data-view="home">Home</button>
+        <button data-view="work">Workspace</button>
+        <button data-open="agentsDialog">Agents</button>
+        <button data-open="keysDialog">Keys</button>
+      </nav>
+      <button class="cta" id="getStarted"><span>Get Started</span></button>
+    </header>
+
+    <!-- HOME -->
+    <main class="hero" id="home">
+      <h1>Describe a project. Your agents build it.</h1>
+
+      <form class="card glass" id="composer">
+        <textarea class="ph" id="prompt" rows="2" aria-label="What should the agents build?"
+          placeholder="Build a to-do app with login and a dark theme..."></textarea>
+        <div class="tools">
+          <div class="chips">
+            <button type="button" class="chip" id="uploadChip"><span>Upload .md</span></button>
+            <button type="button" class="chip" data-open="folderDialog"><span id="folderLabel">Folder: workspace</span></button>
+            <button type="button" class="chip" data-open="agentsDialog"><span>Set up agents</span></button>
+          </div>
+          <div class="right">
+            <button type="button" class="model" data-open="agentsDialog">3 agents</button>
+            <button type="button" class="attach" id="attach" aria-label="Attach a .md file">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5 12.6 20a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.8 8.9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2"/></svg>
+            </button>
+            <button type="submit" class="send" aria-label="Build it">
+              <svg viewBox="0 0 12 13" fill="currentColor"><path d="M6 0 0 6l1.5 1.5L5 4v9h2V4l3.5 3.5L12 6z"/></svg>
+            </button>
+          </div>
+        </div>
+        <input type="file" id="file" accept=".md,.txt" hidden>
+      </form>
+
+      <p class="proof">Works with your own keys<span class="providers"><b>Gemini</b><b>Groq</b><b>OpenRouter</b></span></p>
+    </main>
+
+    <!-- WORKSPACE -->
+    <main class="work" id="work" hidden>
+      <div class="tabs" role="group" aria-label="Panels">
+        <button data-tab="tasks">Tasks</button>
+        <button data-tab="chat" class="on">Chat</button>
+        <button data-tab="files">Files</button>
+      </div>
+
+      <section class="panel glass tasks">
+        <header><h2>Tasks</h2><span id="progress"></span></header>
+        <ol id="taskList"></ol>
+        <form class="row" id="addTask">
+          <input id="newTask" placeholder="Add a task" aria-label="New task">
+          <button class="btn">Add</button>
+        </form>
+      </section>
+
+      <section class="panel glass chat on">
+        <header>
+          <h2>Agent chat</h2>
+          <div class="row">
+            <button class="btn" id="pause">Pause</button>
+            <button class="btn danger" id="stop">Stop</button>
+          </div>
+        </header>
+        <div id="messages" aria-live="polite"></div>
+        <div id="status"></div>
+        <form class="row" id="say">
+          <input id="sayText" placeholder="Interrupt: tell the agents what to change" aria-label="Message the agents">
+          <button class="send" aria-label="Send message">
+            <svg viewBox="0 0 12 13" fill="currentColor"><path d="M6 0 0 6l1.5 1.5L5 4v9h2V4l3.5 3.5L12 6z"/></svg>
+          </button>
+        </form>
+      </section>
+
+      <section class="panel glass files">
+        <header><h2>Changed files</h2><button class="btn" id="undo" disabled>Undo last task</button></header>
+        <ul id="fileList"></ul>
+        <pre id="diff">Select a file to see what changed.</pre>
+      </section>
+    </main>
+
+    <p class="demo-note">Mockup: the agents and files are simulated. Nothing is sent or written.</p>
+  </div>
+</div>
+
+<dialog id="agentsDialog" class="glass">
+  <h2>Agents</h2>
+  <label>Planner <small>OpenRouter · nemotron-3-ultra</small><textarea rows="2">Split the project into small tasks and hand them out one at a time.</textarea></label>
+  <label>Coder <small>Gemini · gemini-3.8-flash</small><textarea rows="2">Write the code for the current task only.</textarea></label>
+  <label>Reviewer <small>Groq · gpt-oss-120b</small><textarea rows="2">Check the code against the task and ask for fixes if needed.</textarea></label>
+  <form method="dialog"><button class="btn">Done</button></form>
+</dialog>
+
+<dialog id="keysDialog" class="glass">
+  <h2>API keys</h2>
+  <p>Keys are read from your local <code>.env</code> file. This mockup never asks for them.</p>
+  <ul><li><code>GEMINI_API_KEY</code></li><li><code>GROQ_API_KEY</code></li><li><code>OPENROUTER_API_KEY</code></li></ul>
+  <form method="dialog"><button class="btn">Close</button></form>
+</dialog>
+
+<dialog id="folderDialog" class="glass">
+  <h2>Project folder</h2>
+  <p>Agents will only work inside this folder.</p>
+  <form method="dialog">
+    <input id="folder" value="workspace" aria-label="Folder path">
+    <button class="btn">Use folder</button>
+  </form>
+</dialog>
+
+<script src="lattice-loader.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
