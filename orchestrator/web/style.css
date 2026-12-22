@@ -136,6 +136,13 @@ input, dialog textarea { width: 100%; min-width: 0; padding: 9px 12px; border-ra
 
 dialog { margin: auto; width: min(440px, 92vw); max-height: 90vh; padding: 22px; border: 0; border-radius: 20px; color: #fff; font-size: 13px; line-height: 1.5; }
 dialog::backdrop { background: rgba(0,0,0,.45); }
+dialog[open] { animation: e-panel .3s var(--e-primary); }
+.btn.primary, .btn.primary:not(:disabled):hover { background: linear-gradient(163deg, #FBBC94, #F49D70 46%, #E88654); border-color: transparent; color: #1d1d20; font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.07); }
+#askDialog .row { justify-content: flex-end; }
+#askDialog .btn { padding: 9px 16px; font-size: 13px; }
+#askDetail { display: block; margin-bottom: 18px; padding: 10px 12px; border-radius: 10px; background: rgba(0,0,0,.32); font: 12px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+#askDetail:empty { display: none; }
 dialog h2 { margin-bottom: 12px; }
 dialog label { display: block; margin-bottom: 12px; font-weight: 600; }
 dialog small { color: var(--muted); font-weight: 400; margin-left: 6px; }

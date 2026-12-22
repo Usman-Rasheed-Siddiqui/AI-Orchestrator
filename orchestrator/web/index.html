@@ -130,6 +130,16 @@
   </form>
 </dialog>
 
+<dialog id="askDialog" class="glass" aria-labelledby="askTitle">
+  <h2 id="askTitle"></h2>
+  <p id="askText"></p>
+  <code id="askDetail"></code>
+  <form method="dialog" class="row">
+    <button class="btn" value="no">Cancel</button>
+    <button class="btn primary" id="askYes" value="yes" autofocus></button>
+  </form>
+</dialog>
+
 <script src="lattice-loader.js"></script>
 <script src="app.js"></script>
 </body>

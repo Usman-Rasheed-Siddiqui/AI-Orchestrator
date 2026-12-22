@@ -61,7 +61,10 @@ def create_app(agents_dir, folder, port):
         elif action == "move_up":
             engine.move_up(task_id)
         elif action == "set_folder" and text:
-            engine.set_folder(text)
+            path = Path(text).expanduser().resolve()
+            if not path.exists() and data.get("create") is not True:
+                return {"missing_folder": str(path)}      # the page asks the user first
+            engine.set_folder(path)
         elif action == "save_agent" and data.get("name") in ROLES and text:
             save_instructions(agents_dir, data["name"], text)
         elif action in ("pause", "resume", "stop", "undo"):
@@ -78,6 +81,13 @@ def create_app(agents_dir, folder, port):
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
+    @app.middleware("http")
+    async def always_fresh(request, call_next):
+        # Without this, the browser may keep running an old version of the page.
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
     @app.websocket("/ws")
     async def socket(ws: WebSocket):
         # Other websites open in the same browser must not control the agents.
@@ -91,7 +101,9 @@ def create_app(agents_dir, folder, port):
             while True:
                 data = await ws.receive_json()
                 try:
-                    handle(data)
+                    reply = handle(data)
+                    if reply:
+                        await ws.send_json(reply)
                 except (OSError, ValueError, AttributeError) as error:
                     await ws.send_json({"error": str(error)})
         except (WebSocketDisconnect, ValueError):

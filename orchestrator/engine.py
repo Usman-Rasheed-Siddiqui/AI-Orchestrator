@@ -28,6 +28,9 @@ REVIEW_FORMAT = (
     'Reply with only JSON: {"verdict": "approved" or "changes", "message": "what is good, '
     'or exactly what to fix"}'
 )
+SUMMARY_FORMAT = """All tasks are finished. Write a short closing summary for the user in plain text, no Markdown,
+at most 6 short lines: what was built, the main files, and how to open or run it.
+Nobody has run the code, so do not say it was tested. End with one thing the user should check."""
 FILE_BLOCK = re.compile(r"^=== FILE: (.+?) ===[ \t]*\r?\n(.*?)^=== END FILE ===", re.M | re.S)
 
 
@@ -67,8 +70,9 @@ class Engine:
     # ---- state ----
 
     def set_folder(self, folder):
+        workspace = Workspace(folder)     # a bad path raises here, before the run is touched
         self.stop(quiet=True)
-        self.workspace = Workspace(folder)
+        self.workspace = workspace
         self.reset()
 
     def reset(self):
@@ -79,6 +83,7 @@ class Engine:
         self.history = []      # per task: {"task": id, "files": {name: [before, after]}}
         self.next_id = 1
         self.calls = 0
+        self.summary_due = False   # work was approved since the last summary
         self.status = "idle"   # idle | running | pausing | paused | stopped
         self.working = ""
         self.notify()
@@ -119,6 +124,7 @@ class Engine:
         self.reset()
         self.goal = goal
         self.say("you", goal)
+        self.say("system", f"Working in {self.workspace.root}")
         self._launch()
 
     def say_user(self, text):
@@ -230,8 +236,11 @@ class Engine:
                     await self._replan()
                     continue
                 task = next((t for t in self.tasks if t["state"] != "done"), None)
+                if not task and self.summary_due:
+                    await self._summarize()
+                    continue        # the user may have added something meanwhile
                 if not task:
-                    self.say("system", "All tasks are finished.")
+                    self.say("system", f"All tasks are finished. Your files are in {self.workspace.root}")
                     self.status = "idle"
                     break
                 await self._work(task)
@@ -321,6 +330,26 @@ class Engine:
                 task["note"] += "\nThe user said: " + " ".join(said)
         self.say("planner", message or "I updated the plan.")
 
+    async def _summarize(self):
+        """The reviewer's closing message. The run still finishes if this fails."""
+        self.summary_due = False
+        changed = [change["name"] for change in self.changes()]
+        context, _ = self._context(changed, REVIEW_CHARS)
+        prompt = (
+            f"Project:\n{self.goal}\n\nFinished tasks: {[t['title'] for t in self.tasks]}\n\n"
+            f"Files made or changed:\n{context}\n\n{SUMMARY_FORMAT}"
+        )
+        def parse(text):
+            if not text.strip():
+                raise ValueError("empty summary")
+            return text.strip()[:1500]
+
+        try:
+            self.say("reviewer", await self._ask("reviewer", prompt, parse))
+        except (ModelError, RuntimeError) as error:
+            self.working = ""
+            self.say("system", f"No summary this time: {error}")
+
     def _context(self, names, limit):
         """File contents for a prompt. Returns (text, names shown in full)."""
         parts, shown, used = [], set(), 0
@@ -400,6 +429,7 @@ class Engine:
             return
         if verdict == "approved":
             task["state"] = "done"
+            self.summary_due = True
             self.say("reviewer", f"Approved. {feedback}".strip())
             return
         task["fixes"] += 1

@@ -10,6 +10,7 @@ from pathlib import Path
 import uvicorn
 import websockets
 
+from orchestrator.__main__ import open_port
 from orchestrator.server import create_app
 
 AGENTS = Path(__file__).resolve().parent.parent / "agents"
@@ -54,6 +55,31 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         url = f"http://127.0.0.1:{self.port}/"
         self.assertEqual(await asyncio.to_thread(get_status, url, "localhost"), 200)
         self.assertEqual(await asyncio.to_thread(get_status, url, "evil.example"), 400)
+
+    async def test_missing_folder_is_reported_not_created(self):
+        folder = Path(self.temp.name).resolve() / "typo"
+        async with self.connect(f"http://localhost:{self.port}") as ws:
+            async def reply(key, **data):
+                await ws.send(json.dumps({"action": "set_folder", "text": str(folder), **data}))
+                async with asyncio.timeout(5):
+                    while True:
+                        message = json.loads(await ws.recv())
+                        if message.get(key) == str(folder):
+                            return
+
+            await reply("missing_folder")
+            self.assertFalse(folder.exists())
+            await reply("folder", create=True)
+            self.assertTrue(folder.is_dir())
+
+    async def test_busy_port_is_skipped(self):
+        first, port = open_port()
+        second, other = open_port()
+        first.close()
+        second.close()
+        self.assertNotEqual(port, other)
+        with self.assertRaises(SystemExit):
+            open_port(self.port)
 
     async def test_page_gets_state_without_keys(self):
         async with self.connect(f"http://localhost:{self.port}") as ws:

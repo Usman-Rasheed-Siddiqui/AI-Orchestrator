@@ -31,12 +31,40 @@ function send(action, data = {}) {
   return true;
 }
 
+// A themed yes/no question. Resolves to true only if the user presses the main button.
+function ask({ title, text, detail = '', yes }) {
+  const dialog = $('#askDialog');
+  if (dialog.open) return Promise.resolve(false);
+  $('#askTitle').textContent = title;
+  $('#askText').textContent = text;
+  $('#askDetail').textContent = detail;
+  $('#askYes').textContent = yes;
+  dialog.showModal();
+  return new Promise((resolve) => {
+    // Answer on the click itself: the close event can arrive late, after another question has opened.
+    dialog.querySelector('form').onsubmit = (event) => resolve(event.submitter?.value === 'yes');
+    dialog.oncancel = () => resolve(false);
+    dialog.onclose = () => { if (!dialog.open) resolve(false); };
+  });
+}
+
+async function offerFolder(path) {
+  const create = await ask({
+    title: 'Create this folder?',
+    text: 'It does not exist yet. Your agents will work inside it.',
+    detail: path,
+    yes: 'Create folder',
+  });
+  if (create) send('set_folder', { text: path, create: true });
+}
+
 function connect() {
   socket = new WebSocket(`ws://${location.host}/ws`);
   socket.onopen = () => notice('');
   socket.onmessage = (event) => {
     const data = JSON.parse(event.data);
     if (data.error) notice(data.error);
+    if (data.missing_folder) offerFolder(data.missing_folder);
     if (data.tasks) { state = data; render(); }
   };
   socket.onclose = () => { notice('Not connected. Trying again...'); setTimeout(connect, 2000); };
@@ -135,11 +163,15 @@ function show(view) {
 }
 
 // Home
-$('#composer').onsubmit = (event) => {
+$('#composer').onsubmit = async (event) => {
   event.preventDefault();
   const text = $('#prompt').value.trim();
   if (!text) { $('#prompt').focus(); return; }
-  if (['running', 'pausing', 'paused'].includes(state?.status) && !confirm('Stop the current run and start this project?')) return;
+  if (['running', 'pausing', 'paused'].includes(state?.status) && !await ask({
+    title: 'Start a new project?',
+    text: 'This stops the current run and clears its chat and undo history. Files already written stay.',
+    yes: 'Start new project',
+  })) return;
   if (send('start', { text })) { $('#prompt').value = ''; show('work'); }
 };
 $('#prompt').onkeydown = (event) => {
