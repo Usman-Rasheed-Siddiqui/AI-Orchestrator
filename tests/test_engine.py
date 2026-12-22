@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from orchestrator.engine import Engine, parse_files
 from orchestrator.providers import ModelError
@@ -135,6 +136,39 @@ class EngineTest(unittest.IsolatedAsyncioTestCase):
         engine.start("Say hello")
         await engine.job
         self.assertIn("SHARED = 1", prompts[2])
+
+    async def limited_run(self, wait, times):
+        """Run with a reviewer whose first `times` calls hit a limit. Returns (engine, sleeps, models)."""
+        replies, sleeps, models = script(PLAN, CODE, OK, SUMMARY), [], []
+
+        async def chat(provider, model, system, prompt):
+            if engine.working == "reviewer":
+                models.append(provider)
+                if len(models) <= times:
+                    raise ModelError("Limit reached.", wait)
+            return await replies(provider, model, system, prompt)
+
+        async def sleep(seconds):
+            sleeps.append(seconds)
+
+        engine = Engine(AGENTS, self.folder, chat=chat)
+        with mock.patch("orchestrator.engine.asyncio.sleep", sleep):
+            engine.start("Say hello")
+            await engine.job
+        self.assertEqual(engine.tasks[0]["state"], "done")
+        return engine, sleeps, models
+
+    async def test_short_limit_waits_for_the_same_model(self):
+        _, sleeps, models = await self.limited_run(23.1, 1)
+        self.assertEqual((sleeps, models[:2]), ([25], ["groq", "groq"]))
+
+    async def test_repeated_limit_uses_backup(self):
+        _, sleeps, models = await self.limited_run(5, 2)
+        self.assertEqual((sleeps, models[:3]), ([6], ["groq", "groq", "gemini"]))
+
+    async def test_long_limit_uses_backup_at_once(self):
+        _, sleeps, models = await self.limited_run(3600, 1)
+        self.assertEqual((sleeps, models[:2]), ([], ["groq", "gemini"]))
 
     async def test_uses_fallback_model(self):
         replies = script(PLAN, CODE, OK, SUMMARY)

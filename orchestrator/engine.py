@@ -1,6 +1,7 @@
 """The turn loop: planner -> coder -> reviewer, one task at a time."""
 import asyncio
 import json
+import math
 import re
 
 from .agents import load_agent
@@ -9,6 +10,7 @@ from .providers import ModelError, chat
 
 MAX_FIXES = 3
 MAX_CALLS = 30
+MAX_WAIT = 45             # seconds to wait for a rate limit before using the backup model
 CONTEXT_CHARS = 40_000   # files shown to the coder
 REVIEW_CHARS = 16_000    # smaller: Groq's free tier limits tokens per minute
 
@@ -276,14 +278,27 @@ class Engine:
         raise RuntimeError(f"the {role} did not reply in the expected format")
 
     async def _call(self, agent, prompt):
-        try:
-            return await self.chat(agent.provider, agent.model, agent.instructions, prompt)
-        except ModelError as error:
-            if not agent.fallback:
-                raise
+        """Ask the agent's model. Waits out short limits, then tries the backup model."""
+        models = [(agent.provider, agent.model)]
+        if agent.fallback:
             provider, _, model = agent.fallback.partition("/")
-            self.say("system", f"{error}. Using {model} instead.")
-            return await self.chat(provider, model, agent.instructions, prompt)
+            models.append((provider, model))
+        for index, (provider, model) in enumerate(models):
+            waited = False
+            while True:
+                try:
+                    return await self.chat(provider, model, agent.instructions, prompt)
+                except ModelError as error:
+                    if error.wait is not None and error.wait <= MAX_WAIT and not waited:
+                        waited = True
+                        seconds = math.ceil(error.wait) + 1
+                        self.say("system", f"{error} Waiting {seconds} seconds.")
+                        await asyncio.sleep(seconds)
+                        continue
+                    if index == len(models) - 1:
+                        raise
+                    self.say("system", f"{error} Using {models[index + 1][1]} instead.")
+                    break
 
     async def _plan(self):
         prompt = (
