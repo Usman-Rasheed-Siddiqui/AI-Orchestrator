@@ -15,13 +15,13 @@ class ModelError(Exception):
     """A model call failed in a way the user should be told about."""
 
 
-async def chat(provider, model, system, prompt, retries=2):
+async def chat(provider, model, system, prompt, retries=1):
     env_name, url = PROVIDERS[provider]
     key = os.getenv(env_name)
     if not key:
         raise ModelError(f"{env_name} is missing from .env")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-    async with AsyncOpenAI(api_key=key, base_url=url, timeout=120, max_retries=0) as client:
+    async with AsyncOpenAI(api_key=key, base_url=url, timeout=60, max_retries=0) as client:
         for attempt in range(retries + 1):
             try:
                 reply = await client.chat.completions.create(model=model, messages=messages)

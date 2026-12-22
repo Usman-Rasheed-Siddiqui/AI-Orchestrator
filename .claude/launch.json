@@ -2,10 +2,10 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "mockup",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8765", "--bind", "127.0.0.1", "--directory", "orchestrator/web"],
-      "port": 8765
+      "name": "orchestrator",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "orchestrator", "--no-browser", "--port", "8770"],
+      "port": 8770
     }
   ]
 }

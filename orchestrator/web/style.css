@@ -82,10 +82,6 @@ h1 { font-size: calc(36.25 * var(--u)); font-weight: 410; line-height: 1.1; lett
 /* Right cluster: absolute on desktop, so the send circle hangs below the chip row */
 .right { position: absolute; inset: 0; pointer-events: none; }
 .right > * { position: absolute; pointer-events: auto; }
-.model { left: calc(510.2 * var(--u)); top: calc(10 * var(--u)); font-size: max(11px, calc(10.4 * var(--u))); line-height: 1; color: #98999c; white-space: nowrap; }
-.attach { left: calc(599.15 * var(--u)); top: calc(10.14 * var(--u)); color: #a9aaad; }
-.attach svg { width: calc(19.79 * var(--u)); height: calc(19.79 * var(--u)); }
-.attach:hover { color: #fff; }
 .send {
   width: calc(35 * var(--u)); height: calc(35 * var(--u)); border-radius: 50%; display: grid; place-items: center; flex: none;
   background: linear-gradient(163deg, #FBBC94, #F49D70 46%, #E88654); box-shadow: 0 3px 12px rgba(210,110,60,.34);
@@ -98,7 +94,7 @@ h1 { font-size: calc(36.25 * var(--u)); font-weight: 410; line-height: 1.1; lett
 .providers { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(62 * var(--u)); font-size: max(16px, calc(24 * var(--u))); }
 .providers b { font-weight: 600; letter-spacing: -.02em; }
 
-.demo-note { position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; font-size: 11px; color: rgba(255,255,255,.7); text-shadow: 0 1px 8px #000; }
+.notice { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); max-width: 90vw; padding: 10px 16px; border-radius: 12px; background: #5a2323; font-size: 13px; }
 
 /* Workspace */
 .frame.working { padding: 18px 24px 28px; }
@@ -123,7 +119,7 @@ input, dialog textarea { width: 100%; min-width: 0; padding: 9px 12px; border-ra
 .meta { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; padding-left: 4px; color: var(--muted); font-size: 11px; }
 .meta button { padding: 2px 6px; color: var(--muted); }
 .meta button:hover { color: #fff; }
-.msg { margin-bottom: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.msg { white-space: pre-wrap; margin-bottom: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .msg b { display: block; font-size: 12px; margin-bottom: 2px; }
 .msg.planner b { color: #b9a5e8; }
 .msg.coder b { color: #F8B285; }
@@ -159,7 +155,6 @@ dialog input { margin-bottom: 12px; }
   .tools { position: static; height: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
   .right { position: static; display: flex; align-items: center; margin-left: auto; }
   .right > * { position: static; }
-  .attach, .right .send { margin-left: 16px; }
   .right .send { width: 36px; height: 36px; }
   .work { grid-template-columns: minmax(200px,1fr) minmax(0,2fr); }
   .work .files { grid-column: 1 / -1; max-height: 30vh; }
@@ -185,8 +180,7 @@ dialog input { margin-bottom: 12px; }
   .chip { height: 32px; }
   .right { position: static; display: flex; align-items: center; }
   .right > * { position: static; }
-  .attach { margin-left: auto; }
-  .right .send { margin-left: 14px; width: 40px; height: 40px; }
+  .right .send { margin-left: auto; width: 40px; height: 40px; }
   .proof { gap: 10px; }
   .providers { gap: 8px 28px; }
   .work { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }

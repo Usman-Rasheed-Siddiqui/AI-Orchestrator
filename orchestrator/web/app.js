@@ -1,238 +1,185 @@
-// Mockup only: a scripted run that stands in for the real orchestrator.
+// Draws whatever state the Python engine sends, and sends the user's actions back.
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => document.querySelectorAll(selector);
 
-const NAMES = { planner: 'Planner', coder: 'Coder', reviewer: 'Reviewer', you: 'You', system: '' };
-const STEP_MS = 2600;
+const NAMES = { planner: 'Planner', coder: 'Coder', reviewer: 'Reviewer', you: 'You' };
+const WORKING = { planner: 'Planner is planning', coder: 'Coder is writing', reviewer: 'Reviewer is checking' };
 
-let tasks = [];
-let files = [];        // { name, taskId, text }
-let nextId = 1;
-let current = null;    // task being worked on
-let phase = 'plan';    // plan -> code -> review -> (fix -> recheck)
-let timer = null;
+let socket;
+let state = null;
 let loader = null;
-let paused = false;
-let stopped = true;
-let reviewedOnce = false;
+let loaderFor = '';
+let selectedFile = '';
+const drawn = {};
 
-function say(who, text) {
+function make(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function notice(text) {
+  $('#notice').textContent = text;
+  $('#notice').hidden = !text;
+}
+
+function send(action, data = {}) {
+  if (socket?.readyState !== WebSocket.OPEN) { notice('Not connected. Is the program still running?'); return false; }
+  notice('');
+  socket.send(JSON.stringify({ action, ...data }));
+  return true;
+}
+
+function connect() {
+  socket = new WebSocket(`ws://${location.host}/ws`);
+  socket.onopen = () => notice('');
+  socket.onmessage = (event) => {
+    const data = JSON.parse(event.data);
+    if (data.error) notice(data.error);
+    if (data.tasks) { state = data; render(); }
+  };
+  socket.onclose = () => { notice('Not connected. Trying again...'); setTimeout(connect, 2000); };
+}
+
+// Redraw a part only when its data changed, so typing is not interrupted.
+function changed(name, value) {
+  const text = JSON.stringify(value);
+  if (drawn[name] === text) return false;
+  drawn[name] = text;
+  return true;
+}
+
+function render() {
+  if (changed('messages', state.messages)) renderMessages();
+  if (changed('tasks', state.tasks)) renderTasks();
+  if (changed('files', state.files)) renderFiles();
+  $('#folderLabel').textContent = `Folder: ${state.folder.split(/[\\/]/).pop()}`;
+  $('#folderLabel').parentElement.title = state.folder;
+  renderStatus();
+}
+
+function renderMessages() {
   const box = $('#messages');
-  const msg = document.createElement('div');
-  msg.className = `msg ${who}`;
-  if (NAMES[who]) {
-    const name = document.createElement('b');
-    name.textContent = NAMES[who];
-    msg.append(name);
-  }
-  msg.append(text);
-  box.append(msg);
-  box.scrollTop = box.scrollHeight;
-}
-
-function show(view) {
-  const working = view === 'work';
-  $('#home').hidden = working;
-  $('#work').hidden = !working;
-  $('.frame').classList.toggle('working', working);
-}
-
-function addTask(title) {
-  const task = { id: nextId++, title, state: 'waiting' };
-  tasks.push(task);
-  return task;
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.replaceChildren(...state.messages.map((message) => {
+    const el = make('div', `msg ${message.who}`);
+    if (NAMES[message.who]) el.append(make('b', '', NAMES[message.who]));
+    el.append(message.text);
+    return el;
+  }));
+  if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
 function renderTasks() {
-  const list = $('#taskList');
-  list.replaceChildren();
-  tasks.forEach((task, index) => {
-    const item = document.createElement('li');
-    item.className = task.state;
-
-    const input = document.createElement('input');
+  $('#taskList').replaceChildren(...state.tasks.map((task, index) => {
+    const item = make('li', task.state);
+    const input = make('input');
     input.value = task.title;
     input.setAttribute('aria-label', 'Task title');
-    input.onchange = () => { task.title = input.value.trim() || task.title; input.value = task.title; };
-
-    const meta = document.createElement('div');
-    meta.className = 'meta';
-    const state = document.createElement('span');
-    state.textContent = { waiting: 'Waiting', active: 'In progress', done: 'Approved' }[task.state];
-    const actions = document.createElement('span');
-    const up = document.createElement('button');
-    up.textContent = '↑';
+    input.onchange = () => send('edit_task', { id: task.id, text: input.value });
+    const up = make('button', '', '↑');
     up.title = 'Move up';
     up.disabled = index === 0;
-    up.onclick = () => { [tasks[index - 1], tasks[index]] = [tasks[index], tasks[index - 1]]; renderTasks(); };
-    const remove = document.createElement('button');
-    remove.textContent = 'Delete';
-    remove.onclick = () => deleteTask(task);
+    up.onclick = () => send('move_up', { id: task.id });
+    const remove = make('button', '', 'Delete');
+    remove.onclick = () => send('delete_task', { id: task.id });
+    const actions = make('span');
     actions.append(up, remove);
-    meta.append(state, actions);
-
+    const meta = make('div', 'meta');
+    meta.append(make('span', '', { waiting: 'Waiting', active: 'In progress', done: 'Approved' }[task.state]), actions);
     item.append(input, meta);
-    list.append(item);
-  });
-  const done = tasks.filter((t) => t.state === 'done').length;
-  $('#progress').textContent = `${done} of ${tasks.length} done`;
+    return item;
+  }));
+  const done = state.tasks.filter((task) => task.state === 'done').length;
+  $('#progress').textContent = `${done} of ${state.tasks.length} done`;
 }
 
 function renderFiles() {
-  const list = $('#fileList');
-  list.replaceChildren();
-  files.forEach((file) => {
-    const item = document.createElement('li');
-    const button = document.createElement('button');
-    button.textContent = file.name;
-    button.onclick = () => {
-      $$('#fileList button').forEach((b) => b.classList.remove('on'));
-      button.classList.add('on');
-      $('#diff').textContent = file.text;
-    };
+  $('#fileList').replaceChildren(...state.files.map((file) => {
+    const item = make('li');
+    const button = make('button', file.name === selectedFile ? 'on' : '', file.name);
+    button.onclick = () => { selectedFile = file.name; renderFiles(); };
     item.append(button);
-    list.append(item);
-  });
-  if (!files.length) $('#diff').textContent = 'Select a file to see what changed.';
-  $('#undo').disabled = !files.length;
+    return item;
+  }));
+  const file = state.files.find((f) => f.name === selectedFile);
+  $('#diff').textContent = file ? file.diff : 'Select a file to see what changed.';
+  $('#undo').disabled = !state.files.length;
 }
 
-function endLoader(ok) {
-  if (!loader) return;
-  ok ? loader.done() : loader.error();
-  loader = null;
-}
-
-function halt() {
-  clearTimeout(timer);
-  endLoader(false);
-}
-
-function deleteTask(task) {
-  tasks = tasks.filter((t) => t !== task);
-  if (task === current) {
-    halt();
-    current = null;
-    say('system', `You cancelled “${task.title}”.`);
-    schedule();
-  }
-  renderTasks();
-}
-
-function schedule() {
-  if (stopped || paused) return;
-  clearTimeout(timer);
-  endLoader(true);
-
-  if (!current) {
-    current = tasks.find((t) => t.state === 'waiting') || null;
-    if (!current) {
-      stopped = true;
-      say('system', 'All tasks are finished.');
-      updateButtons();
-      return;
+function renderStatus() {
+  const { status, working } = state;
+  const key = working ? `${working} ${state.calls}` : '';
+  if (key !== loaderFor) {
+    if (loader) status === 'stopped' ? loader.error() : loader.done();
+    loader = null;
+    loaderFor = key;
+    if (working) {
+      loader = createLatticeLoader(WORKING[working]);
+      $('#status').replaceChildren(loader.el);
     }
-    current.state = 'active';
-    phase = 'plan';
-    renderTasks();
   }
-
-  const label = {
-    plan: 'Planner is planning',
-    code: 'Coder is writing',
-    review: 'Reviewer is checking',
-    fix: 'Coder is fixing',
-    recheck: 'Reviewer is checking again',
-  }[phase];
-  loader = createLatticeLoader(label);
-  $('#status').replaceChildren(loader.el);
-  timer = setTimeout(finishStep, STEP_MS);
+  const active = status === 'running' || status === 'pausing';
+  const waiting = state.tasks.some((task) => task.state !== 'done');
+  const canResume = status === 'paused' || (status === 'stopped' && state.goal) || (status === 'idle' && waiting);
+  $('#pause').textContent = status === 'pausing' ? 'Pausing...' : canResume ? 'Resume' : 'Pause';
+  $('#pause').disabled = status === 'pausing' || !(active || canResume);
+  $('#stop').disabled = !(active || status === 'paused');
 }
 
-function finishStep() {
-  const task = current;
-  const index = tasks.indexOf(task) + 1;
-  const file = `src/task_${task.id}.py`;
-
-  if (phase === 'plan') {
-    say('planner', `Task ${index}: ${task.title}. Coder, you can start.`);
-    phase = 'code';
-  } else if (phase === 'code') {
-    files = files.filter((f) => f.name !== file);
-    files.push({ name: file, taskId: task.id, text: `+ # ${task.title}\n+ def run(data):\n+     return data` });
-    renderFiles();
-    say('coder', `Done. I wrote ${file}. Reviewer, your turn.`);
-    phase = 'review';
-  } else if (phase === 'review' && !reviewedOnce) {
-    reviewedOnce = true;
-    say('reviewer', 'Empty input is not handled. Coder, please fix it.');
-    phase = 'fix';
-  } else if (phase === 'fix') {
-    const changed = files.find((f) => f.name === file);
-    if (changed) changed.text = `+ # ${task.title}\n+ def run(data):\n+     if not data:\n+         raise ValueError("data is empty")\n+     return data`;
-    renderFiles();
-    say('coder', 'Fixed. Please check again.');
-    phase = 'recheck';
-  } else {
-    say('reviewer', 'Approved. Planner, ready for the next task.');
-    task.state = 'done';
-    current = null;
-    renderTasks();
-  }
-  schedule();
-}
-
-function updateButtons() {
-  const canRestart = stopped && tasks.some((t) => t.state === 'waiting');
-  $('#pause').textContent = paused || canRestart ? 'Resume' : 'Pause';
-  $('#pause').disabled = stopped && !canRestart;
-  $('#stop').disabled = stopped;
-}
-
-function start(goal) {
-  halt();
-  tasks = [];
-  files = [];
-  current = null;
-  nextId = 1;
-  paused = false;
-  stopped = false;
-  reviewedOnce = false;
-  $('#messages').replaceChildren();
-  $('#status').replaceChildren();
-
-  addTask('Set up the project structure');
-  addTask('Build the main feature');
-  addTask('Add tests and a README');
-  say('you', goal);
-  say('planner', 'I split this into 3 tasks. You can edit them on the left at any time.');
-  show('work');
-  renderTasks();
-  renderFiles();
-  updateButtons();
-  schedule();
+function show(view) {
+  $('#home').hidden = view === 'work';
+  $('#work').hidden = view !== 'work';
+  $('.frame').classList.toggle('working', view === 'work');
 }
 
 // Home
 $('#composer').onsubmit = (event) => {
   event.preventDefault();
-  const goal = $('#prompt').value.trim() || $('#prompt').placeholder.replace(/\.\.\.$/, '');
-  start(goal);
+  const text = $('#prompt').value.trim();
+  if (!text) { $('#prompt').focus(); return; }
+  if (['running', 'pausing', 'paused'].includes(state?.status) && !confirm('Stop the current run and start this project?')) return;
+  if (send('start', { text })) { $('#prompt').value = ''; show('work'); }
 };
 $('#prompt').onkeydown = (event) => {
-  if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); $('#composer').requestSubmit(); }
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('#composer').requestSubmit(); }
 };
-$('#uploadChip').onclick = $('#attach').onclick = () => $('#file').click();
+$('#upload').onclick = () => $('#file').click();
 $('#file').onchange = async () => {
   const picked = $('#file').files[0];
-  if (picked) $('#prompt').value = await picked.text(); // read in the browser only
+  if (picked) $('#prompt').value = await picked.text();
   $('#file').value = '';
 };
 $('#getStarted').onclick = () => { show('home'); $('#prompt').focus(); };
-$('#folder').onchange = () => { $('#folderLabel').textContent = `Folder: ${$('#folder').value.trim() || 'workspace'}`; };
+
+// Dialogs
+function openDialog(id) {
+  if (id === 'folderDialog') $('#folder').value = state?.folder || '';
+  if (id === 'agentsDialog') {
+    $('#agentFields').replaceChildren(...(state?.agents || []).map((agent) => {
+      const label = make('label', '', NAMES[agent.name]);
+      label.append(make('small', '', `${agent.provider} · ${agent.model}`));
+      const area = make('textarea');
+      area.rows = 3;
+      area.name = agent.name;
+      area.value = agent.instructions;
+      label.append(area);
+      return label;
+    }));
+  }
+  document.getElementById(id).showModal();
+}
+$('#agentsForm').onsubmit = () => {
+  $$('#agentFields textarea').forEach((area) => send('save_agent', { name: area.name, text: area.value }));
+};
+$('#folderDialog form').onsubmit = () => {
+  const text = $('#folder').value.trim();
+  if (text && text !== state?.folder) send('set_folder', { text });
+};
 
 $$('[data-view]').forEach((button) => { button.onclick = () => show(button.dataset.view); });
-$$('[data-open]').forEach((button) => { button.onclick = () => document.getElementById(button.dataset.open).showModal(); });
+$$('[data-open]').forEach((button) => { button.onclick = () => openDialog(button.dataset.open); });
 $$('[data-tab]').forEach((button) => {
   button.onclick = () => {
     $$('[data-tab]').forEach((b) => b.classList.toggle('on', b === button));
@@ -241,68 +188,18 @@ $$('[data-tab]').forEach((button) => {
 });
 
 // Workspace
-$('#addTask').onsubmit = (event) => {
-  event.preventDefault();
-  const title = $('#newTask').value.trim();
-  if (!title) return;
-  addTask(title);
-  $('#newTask').value = '';
-  renderTasks();
-  if (stopped) { stopped = false; paused = false; updateButtons(); schedule(); }
-};
+function submitText(form, input, action) {
+  $(form).onsubmit = (event) => {
+    event.preventDefault();
+    const text = $(input).value.trim();
+    if (text && send(action, { text })) $(input).value = '';
+  };
+}
+submitText('#addTask', '#newTask', 'add_task');
+submitText('#say', '#sayText', 'say');
+$('#pause').onclick = () => send($('#pause').textContent === 'Resume' ? 'resume' : 'pause');
+$('#stop').onclick = () => send('stop');
+$('#undo').onclick = () => send('undo');
 
-$('#say').onsubmit = (event) => {
-  event.preventDefault();
-  const text = $('#sayText').value.trim();
-  if (!text) return;
-  $('#sayText').value = '';
-  halt();
-  say('you', text);
-  const task = addTask(text);
-  // Do the requested change right after the current task.
-  tasks.splice(tasks.indexOf(task), 1);
-  tasks.splice(current ? tasks.indexOf(current) + 1 : tasks.length, 0, task);
-  say('planner', 'Understood. I added that to the plan.');
-  renderTasks();
-  if (stopped) { stopped = false; paused = false; updateButtons(); }
-  schedule();
-};
-
-$('#pause').onclick = () => {
-  if (stopped) { stopped = false; updateButtons(); schedule(); return; }
-  paused = !paused;
-  if (paused) { clearTimeout(timer); loader?.pause(true); }
-  else if (loader) { loader.pause(false); timer = setTimeout(finishStep, STEP_MS); }
-  else schedule();
-  updateButtons();
-};
-
-$('#stop').onclick = () => {
-  stopped = true;
-  paused = false;
-  halt();
-  if (current) { current.state = 'waiting'; current = null; renderTasks(); }
-  say('system', 'Run stopped. Add a task or send a message to continue.');
-  updateButtons();
-};
-
-// Removes the newest changed task's files and puts that task back in the queue.
-$('#undo').onclick = () => {
-  const last = files[files.length - 1];
-  if (!last) return;
-  halt();
-  stopped = true;
-  paused = false;
-  if (current) current.state = 'waiting';
-  current = null;
-  files = files.filter((f) => f.taskId !== last.taskId);
-  const task = tasks.find((t) => t.id === last.taskId);
-  if (task) task.state = 'waiting';
-  say('system', `Undid “${task ? task.title : last.name}”. The run is stopped.`);
-  renderTasks();
-  renderFiles();
-  updateButtons();
-};
-
-updateButtons();
+connect();
 setTimeout(() => document.documentElement.classList.remove('anim'), 2600);

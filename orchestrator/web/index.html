@@ -46,15 +46,11 @@
           placeholder="Build a to-do app with login and a dark theme..."></textarea>
         <div class="tools">
           <div class="chips">
-            <button type="button" class="chip" id="uploadChip"><span>Upload .md</span></button>
-            <button type="button" class="chip" data-open="folderDialog"><span id="folderLabel">Folder: workspace</span></button>
+            <button type="button" class="chip" id="upload"><span>Upload .md</span></button>
+            <button type="button" class="chip" data-open="folderDialog"><span id="folderLabel">Folder</span></button>
             <button type="button" class="chip" data-open="agentsDialog"><span>Set up agents</span></button>
           </div>
           <div class="right">
-            <button type="button" class="model" data-open="agentsDialog">3 agents</button>
-            <button type="button" class="attach" id="attach" aria-label="Attach a .md file">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5 12.6 20a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.8 8.9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2"/></svg>
-            </button>
             <button type="submit" class="send" aria-label="Build it">
               <svg viewBox="0 0 12 13" fill="currentColor"><path d="M6 0 0 6l1.5 1.5L5 4v9h2V4l3.5 3.5L12 6z"/></svg>
             </button>
@@ -108,30 +104,28 @@
       </section>
     </main>
 
-    <p class="demo-note">Mockup: the agents and files are simulated. Nothing is sent or written.</p>
+    <p class="notice" id="notice" role="alert" hidden></p>
   </div>
 </div>
 
 <dialog id="agentsDialog" class="glass">
   <h2>Agents</h2>
-  <label>Planner <small>OpenRouter · nemotron-3-ultra</small><textarea rows="2">Split the project into small tasks and hand them out one at a time.</textarea></label>
-  <label>Coder <small>Gemini · gemini-3.8-flash</small><textarea rows="2">Write the code for the current task only.</textarea></label>
-  <label>Reviewer <small>Groq · gpt-oss-120b</small><textarea rows="2">Check the code against the task and ask for fixes if needed.</textarea></label>
-  <form method="dialog"><button class="btn">Done</button></form>
+  <div id="agentFields"></div>
+  <form method="dialog" id="agentsForm"><button class="btn">Save</button></form>
 </dialog>
 
 <dialog id="keysDialog" class="glass">
   <h2>API keys</h2>
-  <p>Keys are read from your local <code>.env</code> file. This mockup never asks for them.</p>
+  <p>Keys are read from your local <code>.env</code> file. The page never sees them.</p>
   <ul><li><code>GEMINI_API_KEY</code></li><li><code>GROQ_API_KEY</code></li><li><code>OPENROUTER_API_KEY</code></li></ul>
   <form method="dialog"><button class="btn">Close</button></form>
 </dialog>
 
 <dialog id="folderDialog" class="glass">
   <h2>Project folder</h2>
-  <p>Agents will only work inside this folder.</p>
+  <p>Agents only read and write inside this folder. The files in it are sent to your AI providers. Changing it clears the current run.</p>
   <form method="dialog">
-    <input id="folder" value="workspace" aria-label="Folder path">
+    <input id="folder" aria-label="Full folder path">
     <button class="btn">Use folder</button>
   </form>
 </dialog>
