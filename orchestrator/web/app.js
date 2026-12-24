@@ -3,12 +3,16 @@ const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => document.querySelectorAll(selector);
 
 const NAMES = { planner: 'Planner', coder: 'Coder', reviewer: 'Reviewer', you: 'You' };
+const COLORS = ['#F8B285', '#b9a5e8', '#8fd6b5', '#8ec5f0', '#f0a6c0', '#e3d083'];
+const HEADLINES = {
+  build: ['Describe a project. Your agents build it.', 'Build a to-do app with login and a dark theme...'],
+  talk: ['Ask anything. Your agents talk it through.', 'Is solar power worth it for a home in Karachi?'],
+};
 const WORKING = { planner: 'Planner is planning', coder: 'Coder is writing', reviewer: 'Reviewer is checking' };
 
 let socket;
 let state = null;
-let loader = null;
-let loaderFor = '';
+let mode = 'build';
 let selectedFile = '';
 const drawn = {};
 
@@ -30,6 +34,26 @@ function send(action, data = {}) {
   socket.send(JSON.stringify({ action, ...data }));
   return true;
 }
+
+const title = (name) => NAMES[name] || name.split('-').map((word) => word[0].toUpperCase() + word.slice(1)).join(' ');
+
+// Shows who is working in a box. `key` changes with every turn.
+function makeStatus(box) {
+  let loader = null;
+  let shown = '';
+  return (key, label, stopped) => {
+    if (key === shown) return;
+    if (loader) stopped ? loader.error() : loader.done();
+    loader = null;
+    shown = key;
+    if (key) {
+      loader = createLatticeLoader(label);
+      $(box).replaceChildren(loader.el);
+    }
+  };
+}
+const buildStatus = makeStatus('#status');
+const talkStatus = makeStatus('#talkStatus');
 
 // A themed yes/no question. Resolves to true only if the user presses the main button.
 function ask({ title, text, detail = '', yes }) {
@@ -64,6 +88,7 @@ function connect() {
   socket.onmessage = (event) => {
     const data = JSON.parse(event.data);
     if (data.error) notice(data.error);
+    if (data.added) $('#newAgentForm').reset();      // kept if the name was refused
     if (data.missing_folder) offerFolder(data.missing_folder);
     if (data.tasks) { state = data; render(); }
   };
@@ -85,18 +110,96 @@ function render() {
   $('#folderLabel').textContent = `Folder: ${state.folder.split(/[\\/]/).pop()}`;
   $('#folderLabel').parentElement.title = state.folder;
   renderStatus();
+  renderTalk();
+}
+
+// Fill a chat box, staying at the newest message unless the user scrolled up.
+function fillChat(box, items) {
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.replaceChildren(...items);
+  if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
 function renderMessages() {
-  const box = $('#messages');
-  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  box.replaceChildren(...state.messages.map((message) => {
+  fillChat($('#messages'), state.messages.map((message) => {
     const el = make('div', `msg ${message.who}`);
     if (NAMES[message.who]) el.append(make('b', '', NAMES[message.who]));
     el.append(message.text);
     return el;
   }));
-  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+
+function renderTalk() {
+  const { talk } = state;
+  const color = (name) => COLORS[talk.agents.findIndex((agent) => agent.name === name) % COLORS.length] || '#c8c8cb';
+  if (changed('talk', [talk.messages, talk.agents])) {
+    const items = talk.messages.map((message, index) => {
+      const el = make('div', message.who === 'system' ? 'msg system' : message.who === 'you' ? 'msg you' : 'msg');
+      if (message.who === 'system') { el.append(message.text); return el; }
+      const name = make('b', '', title(message.who));
+      if (message.who !== 'you') name.style.color = color(message.who);
+      name.append(make('small', '', ` to ${message.to === 'you' ? 'you' : title(message.to)}`));
+      // Models like **bold** even when told not to use it.
+      el.append(name, ...message.text.split(/\*\*(.+?)\*\*/).map((part, i) => (i % 2 ? make('strong', '', part) : part)));
+      if (message.who === 'you') return el;
+      const links = make('div', 'extras');
+      if (message.sources) links.append(make('span', '', 'Pages found:'));
+      (message.sources || []).forEach((page) => {
+        const link = make('a', '', page.title);
+        if (/^https?:/.test(page.url)) link.href = page.url;
+        link.title = page.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        links.append(link);
+      });
+      if (message.to === 'you') {
+        const save = make('button', '', 'Save as file');
+        save.onclick = () => send('talk_save', { index });
+        links.append(save);
+      }
+      if (links.children.length) el.append(links);
+      return el;
+    });
+    if (!items.length) items.push(make('p', 'empty', 'Chat about anything, or give the team a question to look into. You can join in at any time.'));
+    fillChat($('#talkMessages'), items);
+  }
+  if (changed('team', [talk.agents, talk.working])) {
+    $('#team').replaceChildren(...talk.agents.map((agent) => {
+      const item = make('li', agent.name === talk.working ? 'active' : '');
+      const name = make('b', '', title(agent.name));
+      name.style.color = color(agent.name);
+      const meta = make('div', 'meta');
+      const actions = make('span');
+      const mention = make('button', '', 'Ask');
+      mention.onclick = () => {
+        $('#talkText').value = `@${agent.name} ${$('#talkText').value}`;
+        $('#talk [data-tab="chat"]').click();
+        $('#talkText').focus();
+      };
+      const remove = make('button', '', 'Remove');
+      remove.disabled = talk.agents.length === 1;
+      remove.onclick = async () => {
+        if (await ask({
+          title: `Remove ${title(agent.name)}?`,
+          text: 'This deletes the file with its instructions. What it said stays in the chat.',
+          detail: `agents/talk/${agent.name}.md`,
+          yes: 'Remove agent',
+        })) send('talk_remove_agent', { name: agent.name });
+      };
+      actions.append(mention, remove);
+      meta.append(make('span', '', agent.search ? 'Searches the web' : ''), actions);
+      item.append(name, make('p', '', agent.about || agent.instructions), meta);
+      return item;
+    }));
+  }
+  if (changed('folder', state.folder)) $('#saveNotes').disabled = true;     // edits belonged to the old folder
+  // Leave the notes alone while the user has unsaved edits.
+  if ($('#saveNotes').disabled && $('#notes').value !== talk.notes) $('#notes').value = talk.notes;
+  const { working } = talk;
+  const label = working === 'memory' ? 'Updating the shared memory' : working && `${title(working)} is thinking`;
+  talkStatus(working && `${working} ${talk.turns}`, label, talk.status === 'stopped');
+  $('#talkStop').disabled = talk.status !== 'running';
+  $('#newChat').disabled = !talk.messages.length;
 }
 
 function renderTasks() {
@@ -138,16 +241,7 @@ function renderFiles() {
 
 function renderStatus() {
   const { status, working } = state;
-  const key = working ? `${working} ${state.calls}` : '';
-  if (key !== loaderFor) {
-    if (loader) status === 'stopped' ? loader.error() : loader.done();
-    loader = null;
-    loaderFor = key;
-    if (working) {
-      loader = createLatticeLoader(WORKING[working]);
-      $('#status').replaceChildren(loader.el);
-    }
-  }
+  buildStatus(working && `${working} ${state.calls}`, WORKING[working], status === 'stopped');
   const active = status === 'running' || status === 'pausing';
   const waiting = state.tasks.some((task) => task.state !== 'done');
   const canResume = status === 'paused' || (status === 'stopped' && state.goal) || (status === 'idle' && waiting);
@@ -157,9 +251,15 @@ function renderStatus() {
 }
 
 function show(view) {
-  $('#home').hidden = view === 'work';
-  $('#work').hidden = view !== 'work';
-  $('.frame').classList.toggle('working', view === 'work');
+  ['home', 'work', 'talk'].forEach((id) => { $(`#${id}`).hidden = id !== view; });
+  $('.frame').classList.toggle('working', view !== 'home');
+  if (view === 'talk') $('#talkMessages').scrollTop = $('#talkMessages').scrollHeight;
+}
+
+function setMode(next) {
+  mode = next;
+  [$('#headline').textContent, $('#prompt').placeholder] = HEADLINES[mode];
+  $$('[data-mode]').forEach((button) => button.setAttribute('aria-pressed', button.dataset.mode === mode));
 }
 
 // Home
@@ -167,6 +267,10 @@ $('#composer').onsubmit = async (event) => {
   event.preventDefault();
   const text = $('#prompt').value.trim();
   if (!text) { $('#prompt').focus(); return; }
+  if (mode === 'talk') {
+    if (send('talk_say', { text })) { $('#prompt').value = ''; show('talk'); }
+    return;
+  }
   if (['running', 'pausing', 'paused'].includes(state?.status) && !await ask({
     title: 'Start a new project?',
     text: 'This stops the current run and clears its chat and undo history. Files already written stay.',
@@ -189,21 +293,34 @@ $('#getStarted').onclick = () => { show('home'); $('#prompt').focus(); };
 function openDialog(id) {
   if (id === 'folderDialog') $('#folder').value = state?.folder || '';
   if (id === 'agentsDialog') {
-    $('#agentFields').replaceChildren(...(state?.agents || []).map((agent) => {
-      const label = make('label', '', NAMES[agent.name]);
+    const fields = (heading, agents, action) => [make('h3', '', heading), ...agents.map((agent) => {
+      const label = make('label', '', title(agent.name));
       label.append(make('small', '', `${agent.provider} · ${agent.model}`));
       const area = make('textarea');
       area.rows = 3;
       area.name = agent.name;
-      area.value = agent.instructions;
+      area.defaultValue = agent.instructions;
+      area.dataset.action = action;
       label.append(area);
       return label;
-    }));
+    })];
+    $('#agentFields').replaceChildren(
+      ...fields('Build', state?.agents || [], 'save_agent'),
+      ...fields('Talk & research', state?.talk.agents || [], 'talk_save_agent'),
+    );
   }
   document.getElementById(id).showModal();
 }
 $('#agentsForm').onsubmit = () => {
-  $$('#agentFields textarea').forEach((area) => send('save_agent', { name: area.name, text: area.value }));
+  $$('#agentFields textarea').forEach((area) => {
+    if (area.value !== area.defaultValue) send(area.dataset.action, { name: area.name, text: area.value });
+  });
+};
+$('#agentCancel').onclick = () => $('#newAgentDialog').close();
+$('#newAgentForm').onsubmit = () => {
+  send('talk_add_agent', {
+    name: $('#agentName').value, text: $('#agentJob').value, search: $('#agentSearch').checked,
+  });
 };
 $('#folderDialog form').onsubmit = () => {
   const text = $('#folder').value.trim();
@@ -214,8 +331,9 @@ $$('[data-view]').forEach((button) => { button.onclick = () => show(button.datas
 $$('[data-open]').forEach((button) => { button.onclick = () => openDialog(button.dataset.open); });
 $$('[data-tab]').forEach((button) => {
   button.onclick = () => {
-    $$('[data-tab]').forEach((b) => b.classList.toggle('on', b === button));
-    $$('.panel').forEach((p) => p.classList.toggle('on', p.classList.contains(button.dataset.tab)));
+    const view = button.closest('main');
+    view.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b === button));
+    view.querySelectorAll('.panel').forEach((p) => p.classList.toggle('on', p.classList.contains(button.dataset.tab)));
   };
 });
 
@@ -229,9 +347,17 @@ function submitText(form, input, action) {
 }
 submitText('#addTask', '#newTask', 'add_task');
 submitText('#say', '#sayText', 'say');
+submitText('#talkSay', '#talkText', 'talk_say');
 $('#pause').onclick = () => send($('#pause').textContent === 'Resume' ? 'resume' : 'pause');
 $('#stop').onclick = () => send('stop');
 $('#undo').onclick = () => send('undo');
+
+// Talk
+$$('[data-mode]').forEach((button) => { button.onclick = () => { setMode(button.dataset.mode); $('#prompt').focus(); }; });
+$('#talkStop').onclick = () => send('talk_stop');
+$('#newChat').onclick = () => send('talk_new');
+$('#notes').oninput = () => { $('#saveNotes').disabled = false; };
+$('#saveNotes').onclick = () => { if (send('talk_notes', { text: $('#notes').value })) $('#saveNotes').disabled = true; };
 
 connect();
 setTimeout(() => document.documentElement.classList.remove('anim'), 2600);

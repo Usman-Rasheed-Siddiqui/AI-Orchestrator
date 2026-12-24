@@ -2,7 +2,7 @@
 import difflib
 from pathlib import Path
 
-SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".aws"}
+SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ssh", ".aws", ".orchestrator"}
 SECRET_SUFFIXES = {".pem", ".key", ".pfx", ".p12"}
 SECRET_NAMES = {"id_rsa", "id_ed25519", "credentials.json", ".npmrc", ".pypirc"}
 MAX_FILE_BYTES = 200_000

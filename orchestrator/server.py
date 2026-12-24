@@ -7,8 +7,9 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .agents import ROLES, load_agent, save_instructions
+from .agents import ROLES, add_agent, load_agent, remove_agent, save_instructions, team
 from .engine import Engine
+from .talk import Talk
 
 WEB = Path(__file__).parent / "web"
 
@@ -16,16 +17,28 @@ WEB = Path(__file__).parent / "web"
 def create_app(agents_dir, folder, port):
     clients = set()
     changed = asyncio.Event()
+    talkers = Path(agents_dir) / "talk"
     engine = Engine(agents_dir, folder, notify=changed.set)
+    talk = Talk(talkers, folder, Path(agents_dir) / "memory.md", notify=changed.set)
     origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
 
-    def snapshot():
+    def describe(directory, names, errors):
         agents = []
-        for role in ROLES:
-            agent = load_agent(agents_dir, role)
-            agents.append({"name": role, "provider": agent.provider, "model": agent.model,
-                           "instructions": agent.instructions})
-        return {**engine.state(), "agents": agents}
+        for name in names:
+            try:
+                agent = load_agent(directory, name)
+            except (OSError, ValueError) as error:
+                errors.append(str(error))       # one bad file must not hide the others
+                continue
+            agents.append({"name": name, "provider": agent.provider, "model": agent.model,
+                           "instructions": agent.instructions, "about": agent.about, "search": agent.search})
+        return agents
+
+    def snapshot():
+        errors = []
+        state = {**engine.state(), "agents": describe(agents_dir, ROLES, errors),
+                 "talk": {**talk.state(), "agents": describe(talkers, team(talkers), errors)}}
+        return {**state, "error": errors[0]} if errors else state
 
     async def broadcast():
         while True:
@@ -34,7 +47,7 @@ def create_app(agents_dir, folder, port):
             try:
                 state = snapshot()
             except (OSError, ValueError) as error:
-                state = {**engine.state(), "error": str(error)}
+                state = {"error": str(error)}
             for client in list(clients):
                 try:
                     await asyncio.wait_for(client.send_json(state), 5)
@@ -65,10 +78,28 @@ def create_app(agents_dir, folder, port):
             if not path.exists() and data.get("create") is not True:
                 return {"missing_folder": str(path)}      # the page asks the user first
             engine.set_folder(path)
+            talk.set_folder(path)
         elif action == "save_agent" and data.get("name") in ROLES and text:
             save_instructions(agents_dir, data["name"], text)
         elif action in ("pause", "resume", "stop", "undo"):
             getattr(engine, action)()
+        elif action == "talk_say" and text:
+            talk.say_user(text)
+        elif action == "talk_stop":
+            talk.stop()
+        elif action == "talk_new":
+            talk.new_chat()
+        elif action == "talk_save":
+            talk.save_message(data.get("index"))
+        elif action == "talk_notes":
+            talk.memory.notes = text
+        elif action == "talk_add_agent" and text:
+            changed.set()
+            return {"added": add_agent(talkers, str(data.get("name", "")), text, data.get("search") is True)}
+        elif action == "talk_remove_agent":
+            remove_agent(talkers, data.get("name"))
+        elif action == "talk_save_agent" and data.get("name") in team(talkers) and text:
+            save_instructions(talkers, data["name"], text)
         changed.set()
 
     @asynccontextmanager
@@ -76,6 +107,7 @@ def create_app(agents_dir, folder, port):
         sender = asyncio.create_task(broadcast())
         yield
         engine.stop(quiet=True)
+        talk.stop(quiet=True)
         sender.cancel()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

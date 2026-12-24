@@ -19,7 +19,7 @@ class ProvidersTest(unittest.IsolatedAsyncioTestCase):
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
-                self.rfile.read(int(self.headers["Content-Length"]))
+                test.sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 status, headers, body = test.replies.pop(0)
                 data = json.dumps(body).encode()
                 self.send_response(status)
@@ -59,10 +59,27 @@ class ProvidersTest(unittest.IsolatedAsyncioTestCase):
         self.replies = [(429, {"Retry-After": "7"}, {"error": {"message": GROQ_LIMIT}})]
         self.assertEqual((await self.failure()).wait, 7)
 
+    async def test_too_large_request_is_not_waited_for(self):
+        self.replies = [(429, {}, {"error": {"message": "Request too large for model `x`: Limit 1000, Requested 2048."}})]
+        error = await self.failure()
+        self.assertIsNone(error.wait)
+        self.assertIn("this large", str(error))
+
     async def test_overload_is_retried_then_reported(self):
         self.replies = [(503, {}, {}), (503, {}, {})]
         error = await self.failure()
         self.assertEqual((str(error), error.wait), ("Groq is overloaded right now.", None))
+
+    async def test_search_is_requested_and_pages_come_back(self):
+        pages = [{"title": "A", "url": "https://a.example"}, {"title": "Bad", "url": "javascript:alert(1)"}]
+        message = {"role": "assistant", "content": "Found it.",
+                   "executed_tools": [{"type": "browser_search", "search_results": {"results": pages}}, {"type": "x"}]}
+        self.replies = [(200, {}, {"choices": [{"index": 0, "message": message}]})] * 2
+        text = await chat("groq", "x", "system", "prompt", search=True)
+        self.assertEqual(self.sent["tools"], [{"type": "browser_search"}])
+        self.assertEqual((text, text.sources), ("Found it.", pages[:1]))
+        await chat("groq", "x", "system", "prompt")
+        self.assertNotIn("tools", self.sent)
 
     def test_wait_formats(self):
         for text, seconds in [("try again in 1h2m3s", 3723), ("try again in 7m12.5s", 432.5),

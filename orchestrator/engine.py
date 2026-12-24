@@ -1,18 +1,19 @@
-"""The turn loop: planner -> coder -> reviewer, one task at a time."""
+"""Build mode: planner -> coder -> reviewer, one task at a time."""
 import asyncio
 import json
-import math
 import re
 
 from .agents import load_agent
 from .files import Workspace, diff
+from .memory import Memory
 from .providers import ModelError, chat
+from .runner import Runner
 
 MAX_FIXES = 3
 MAX_CALLS = 30
-MAX_WAIT = 45             # seconds to wait for a rate limit before using the backup model
 CONTEXT_CHARS = 40_000   # files shown to the coder
 REVIEW_CHARS = 16_000    # smaller: Groq's free tier limits tokens per minute
+NOTES_CHARS = 3_000      # shared memory shown to the planner
 
 PLAN_FORMAT = 'Reply with only JSON: {"message": "one short sentence", "tasks": ["task", "task"]}'
 REPLAN_FORMAT = (
@@ -58,14 +59,11 @@ def clean_tasks(value):
     return [str(item).strip()[:200] for item in value if str(item).strip()][:10]
 
 
-class Engine:
-    """One project run. `notify` is called whenever something visible changes."""
+class Engine(Runner):
+    """One project run."""
 
     def __init__(self, agents_dir, folder, notify=lambda: None, chat=chat):
-        self.agents_dir = agents_dir
-        self.notify = notify
-        self.chat = chat
-        self.job = None
+        super().__init__(agents_dir, notify, chat)
         self.wake = asyncio.Event()
         self.set_folder(folder)
 
@@ -75,6 +73,7 @@ class Engine:
         workspace = Workspace(folder)     # a bad path raises here, before the run is touched
         self.stop(quiet=True)
         self.workspace = workspace
+        self.memory = Memory(workspace.root)
         self.reset()
 
     def reset(self):
@@ -88,10 +87,6 @@ class Engine:
         self.summary_due = False   # work was approved since the last summary
         self.status = "idle"   # idle | running | pausing | paused | stopped
         self.working = ""
-        self.notify()
-
-    def say(self, who, text):
-        self.messages.append({"who": who, "text": text})
         self.notify()
 
     def add_task(self, title):
@@ -152,18 +147,10 @@ class Engine:
         elif self.goal:
             self._launch()
 
-    def stop(self, quiet=False):
-        job, self.job = self.job, None
-        if job:
-            job.cancel()
-        if getattr(self, "status", "idle") in ("idle", "stopped"):
-            return
-        self.status, self.working = "stopped", ""
+    def _halted(self):
         for task in self.tasks:
             if task["state"] == "active":
                 task["state"] = "waiting"
-        if not quiet:
-            self.say("system", "Run stopped.")
 
     def delete_task(self, task_id):
         task = self.find(task_id)
@@ -213,10 +200,8 @@ class Engine:
         self.say("system", f"Undid the changes for “{task['title'] if task else 'a removed task'}”.{note}")
 
     def _launch(self):
-        self.status = "running"
         self.calls = 0
-        self.job = asyncio.get_running_loop().create_task(self._run())
-        self.notify()
+        super()._launch()
 
     # ---- the loop ----
 
@@ -228,35 +213,22 @@ class Engine:
             self.notify()
             await self.wake.wait()
 
-    async def _run(self):
-        try:
-            if not self.tasks:
-                await self._plan()
-            while True:
-                await self._gate()
-                if self.pending:
-                    await self._replan()
-                    continue
-                task = next((t for t in self.tasks if t["state"] != "done"), None)
-                if not task and self.summary_due:
-                    await self._summarize()
-                    continue        # the user may have added something meanwhile
-                if not task:
-                    self.say("system", f"All tasks are finished. Your files are in {self.workspace.root}")
-                    self.status = "idle"
-                    break
-                await self._work(task)
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            self.say("system", f"The run stopped: {error}")
-            self.status = "stopped"
-            for task in self.tasks:
-                if task["state"] == "active":
-                    task["state"] = "waiting"
-        self.working = ""
-        self.job = None
-        self.notify()
+    async def _loop(self):
+        if not self.tasks:
+            await self._plan()
+        while True:
+            await self._gate()
+            if self.pending:
+                await self._replan()
+                continue
+            task = next((t for t in self.tasks if t["state"] != "done"), None)
+            if not task and self.summary_due:
+                await self._summarize()
+                continue        # the user may have added something meanwhile
+            if not task:
+                self.say("system", f"All tasks are finished. Your files are in {self.workspace.root}")
+                return
+            await self._work(task)
 
     async def _ask(self, role, prompt, parse):
         """One agent turn. Retries once if the reply has the wrong shape."""
@@ -277,32 +249,11 @@ class Engine:
                 problem = f"\n\nYour last reply could not be read ({error}). Follow the format exactly."
         raise RuntimeError(f"the {role} did not reply in the expected format")
 
-    async def _call(self, agent, prompt):
-        """Ask the agent's model. Waits out short limits, then tries the backup model."""
-        models = [(agent.provider, agent.model)]
-        if agent.fallback:
-            provider, _, model = agent.fallback.partition("/")
-            models.append((provider, model))
-        for index, (provider, model) in enumerate(models):
-            waited = False
-            while True:
-                try:
-                    return await self.chat(provider, model, agent.instructions, prompt)
-                except ModelError as error:
-                    if error.wait is not None and error.wait <= MAX_WAIT and not waited:
-                        waited = True
-                        seconds = math.ceil(error.wait) + 1
-                        self.say("system", f"{error} Waiting {seconds} seconds.")
-                        await asyncio.sleep(seconds)
-                        continue
-                    if index == len(models) - 1:
-                        raise
-                    self.say("system", f"{error} Using {models[index + 1][1]} instead.")
-                    break
-
     async def _plan(self):
+        notes = self.memory.notes[-NOTES_CHARS:]
+        background = f"Background from the team's shared memory (may not apply):\n{notes}\n\n" if notes else ""
         prompt = (
-            f"Project:\n{self.goal}\n\nFiles already in the folder: {self.workspace.list()[:100]}\n\n"
+            f"{background}Project:\n{self.goal}\n\nFiles already in the folder: {self.workspace.list()[:100]}\n\n"
             f"{PLAN_FORMAT}"
         )
         def parse(text):
@@ -349,6 +300,7 @@ class Engine:
         """The reviewer's closing message. The run still finishes if this fails."""
         self.summary_due = False
         changed = [change["name"] for change in self.changes()]
+        built = f"- Built in Build mode: {' '.join(self.goal.split())[:200]} (files: {', '.join(changed[:10])})"
         context, _ = self._context(changed, REVIEW_CHARS)
         prompt = (
             f"Project:\n{self.goal}\n\nFinished tasks: {[t['title'] for t in self.tasks]}\n\n"
@@ -360,8 +312,9 @@ class Engine:
             return text.strip()[:1500]
 
         try:
+            self.memory.notes = f"{self.memory.notes}\n{built}"
             self.say("reviewer", await self._ask("reviewer", prompt, parse))
-        except (ModelError, RuntimeError) as error:
+        except (ModelError, RuntimeError, OSError) as error:
             self.working = ""
             self.say("system", f"No summary this time: {error}")
 

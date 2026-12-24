@@ -1,5 +1,6 @@
 import asyncio
 import json
+import shutil
 import socket
 import tempfile
 import unittest
@@ -31,7 +32,9 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         self.port = sock.getsockname()[1]
-        app = create_app(AGENTS, Path(self.temp.name) / "project", self.port)
+        self.agents = Path(self.temp.name) / "agents"
+        shutil.copytree(AGENTS, self.agents)
+        app = create_app(self.agents, Path(self.temp.name) / "project", self.port)
         self.server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
         self.job = asyncio.create_task(self.server.serve(sockets=[sock]))
         while not self.server.started:
@@ -86,7 +89,32 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
             state = json.loads(await asyncio.wait_for(ws.recv(), 5))
         self.assertEqual(state["status"], "idle")
         self.assertEqual([a["name"] for a in state["agents"]], ["planner", "coder", "reviewer"])
+        self.assertEqual([a["name"] for a in state["talk"]["agents"]], ["host", "critic", "researcher"])
         self.assertNotIn("API_KEY", str(state))
+
+    async def test_broken_agent_file_does_not_hide_the_rest(self):
+        (self.agents / "talk" / "critic.md").write_text("no header", encoding="utf-8")
+        async with self.connect(f"http://localhost:{self.port}") as ws:
+            state = json.loads(await asyncio.wait_for(ws.recv(), 5))
+        self.assertIn("critic.md", state["error"])
+        self.assertEqual([a["name"] for a in state["talk"]["agents"]], ["host", "researcher"])
+        self.assertEqual(len(state["agents"]), 3)
+
+    async def test_talk_agents_can_be_added_but_only_in_their_folder(self):
+        async with self.connect(f"http://localhost:{self.port}") as ws:
+            async def reply(**data):
+                await ws.send(json.dumps(data))
+                async with asyncio.timeout(5):
+                    while True:
+                        message = json.loads(await ws.recv())
+                        if "tasks" not in message:
+                            return message
+
+            added = await reply(action="talk_add_agent", name="Historian", text="Know history.")
+            self.assertEqual(added, {"added": "historian"})
+            self.assertTrue((self.agents / "talk" / "historian.md").is_file())
+            self.assertIn("error", await reply(action="talk_remove_agent", name="../coder"))
+            self.assertTrue((self.agents / "coder.md").is_file())
 
 
 if __name__ == "__main__":

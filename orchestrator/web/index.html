@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Orchestrator: AI agents that plan, code and review together while you watch.">
+  <meta name="description" content="Orchestrator: AI agents that build, chat and research together while you watch.">
   <title>Orchestrator — Describe a project. Your agents build it.</title>
   <script>document.documentElement.classList.add('anim')</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -30,7 +30,8 @@
       </button>
       <nav class="links">
         <button data-view="home">Home</button>
-        <button data-view="work">Workspace</button>
+        <button data-view="work">Build</button>
+        <button data-view="talk">Talk</button>
         <button data-open="agentsDialog">Agents</button>
         <button data-open="keysDialog">Keys</button>
       </nav>
@@ -39,10 +40,15 @@
 
     <!-- HOME -->
     <main class="hero" id="home">
-      <h1>Describe a project. Your agents build it.</h1>
+      <h1 id="headline">Describe a project. Your agents build it.</h1>
+
+      <div class="modes" role="group" aria-label="Mode">
+        <button data-mode="build" aria-pressed="true">Build</button>
+        <button data-mode="talk" aria-pressed="false">Talk &amp; research</button>
+      </div>
 
       <form class="card glass" id="composer">
-        <textarea class="ph" id="prompt" rows="2" aria-label="What should the agents build?"
+        <textarea class="ph" id="prompt" rows="2" aria-label="Message for the agents"
           placeholder="Build a to-do app with login and a dark theme..."></textarea>
         <div class="tools">
           <div class="chips">
@@ -51,7 +57,7 @@
             <button type="button" class="chip" data-open="agentsDialog"><span>Set up agents</span></button>
           </div>
           <div class="right">
-            <button type="submit" class="send" aria-label="Build it">
+            <button type="submit" class="send" aria-label="Send to the agents">
               <svg viewBox="0 0 12 13" fill="currentColor"><path d="M6 0 0 6l1.5 1.5L5 4v9h2V4l3.5 3.5L12 6z"/></svg>
             </button>
           </div>
@@ -87,9 +93,9 @@
             <button class="btn danger" id="stop">Stop</button>
           </div>
         </header>
-        <div id="messages" aria-live="polite"></div>
-        <div id="status"></div>
-        <form class="row" id="say">
+        <div class="messages" id="messages" aria-live="polite"></div>
+        <div class="status" id="status"></div>
+        <form class="row say" id="say">
           <input id="sayText" placeholder="Interrupt: tell the agents what to change" aria-label="Message the agents">
           <button class="send" aria-label="Send message">
             <svg viewBox="0 0 12 13" fill="currentColor"><path d="M6 0 0 6l1.5 1.5L5 4v9h2V4l3.5 3.5L12 6z"/></svg>
@@ -104,6 +110,44 @@
       </section>
     </main>
 
+    <!-- TALK -->
+    <main class="work" id="talk" hidden>
+      <div class="tabs" role="group" aria-label="Panels">
+        <button data-tab="team">Team</button>
+        <button data-tab="chat" class="on">Chat</button>
+        <button data-tab="memory">Memory</button>
+      </div>
+
+      <section class="panel glass team">
+        <header><h2>Team</h2><button class="btn" data-open="newAgentDialog">Add agent</button></header>
+        <ul id="team"></ul>
+      </section>
+
+      <section class="panel glass chat on">
+        <header>
+          <h2>Group chat</h2>
+          <div class="row">
+            <button class="btn" id="newChat">New chat</button>
+            <button class="btn danger" id="talkStop">Stop</button>
+          </div>
+        </header>
+        <div class="messages" id="talkMessages" aria-live="polite"></div>
+        <div class="status" id="talkStatus"></div>
+        <form class="row say" id="talkSay">
+          <input id="talkText" placeholder="Say something, or @name to ask one agent" aria-label="Message the group" autocomplete="off">
+          <button class="send" aria-label="Send message">
+            <svg viewBox="0 0 12 13" fill="currentColor"><path d="M6 0 0 6l1.5 1.5L5 4v9h2V4l3.5 3.5L12 6z"/></svg>
+          </button>
+        </form>
+      </section>
+
+      <section class="panel glass memory">
+        <header><h2>Shared memory</h2><button class="btn" id="saveNotes" disabled>Save</button></header>
+        <p>Every agent reads these notes. They are updated as you talk, and you can edit them.</p>
+        <textarea id="notes" aria-label="Shared notes" placeholder="Nothing yet."></textarea>
+      </section>
+    </main>
+
     <p class="notice" id="notice" role="alert" hidden></p>
   </div>
 </div>
@@ -112,6 +156,19 @@
   <h2>Agents</h2>
   <div id="agentFields"></div>
   <form method="dialog" id="agentsForm"><button class="btn">Save</button></form>
+</dialog>
+
+<dialog id="newAgentDialog" class="glass">
+  <h2>Add an agent</h2>
+  <form method="dialog" id="newAgentForm">
+    <label>Name<input id="agentName" required maxlength="24" placeholder="Historian"></label>
+    <label>Its job, in your own words<textarea id="agentJob" required rows="4" placeholder="You know history well. Point out what happened the last time people tried something similar."></textarea></label>
+    <label class="check"><input type="checkbox" id="agentSearch"> Can search the web</label>
+    <div class="row end">
+      <button type="button" class="btn" id="agentCancel">Cancel</button>
+      <button class="btn primary">Add agent</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="keysDialog" class="glass">
