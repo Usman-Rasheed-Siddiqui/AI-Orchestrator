@@ -4,10 +4,12 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from orchestrator.agents import add_agent, load_agent, remove_agent, save_instructions, team
 from orchestrator.files import Workspace
-from orchestrator.providers import ModelError, Reply
+from orchestrator import internet
+from orchestrator.providers import ModelError
 from orchestrator.talk import MAX_TURNS, NOTE_AFTER, Talk, parse_reply
 
 AGENTS = Path(__file__).resolve().parent.parent / "agents"
@@ -45,14 +47,16 @@ class TeamTest(unittest.TestCase):
         shutil.copytree(AGENTS / "talk", self.team)
 
     def test_add_edit_and_remove(self):
-        add_agent(self.team, "Fact Checker", "You check facts.\n--- carefully ---", search=True)
+        add_agent(self.team, "Fact Checker", "You check facts.\n--- carefully ---")
         self.assertEqual(team(self.team)[0], "host")
         agent = load_agent(self.team, "fact-checker")
-        self.assertTrue(agent.search)
+        self.assertTrue(agent.internet)
         self.assertEqual(agent.instructions, "You check facts.\n--- carefully ---")
         save_instructions(self.team, "fact-checker", "New job.")
         changed = load_agent(self.team, "fact-checker")
-        self.assertEqual((changed.instructions, changed.about, changed.search), ("New job.", agent.about, True))
+        self.assertEqual((changed.instructions, changed.about, changed.internet), ("New job.", agent.about, True))
+        save_instructions(self.team, "fact-checker", "New job.", internet=False)
+        self.assertFalse(load_agent(self.team, "fact-checker").internet)
         remove_agent(self.team, "fact-checker")
         self.assertNotIn("fact-checker", team(self.team))
 
@@ -74,7 +78,7 @@ class TalkTest(unittest.IsolatedAsyncioTestCase):
     def talk(self, *replies, always=None):
         queue = list(replies)
 
-        async def chat(provider, model, system, prompt, search=False):
+        async def chat(provider, model, system, prompt):
             self.prompts.append(prompt)
             await asyncio.sleep(0)          # a real model takes time, so others can act meanwhile
             if "complete new notes" in prompt:
@@ -131,11 +135,15 @@ class TalkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.lines(talk)[-1], ("critic", "you"))
 
     async def test_sources_come_from_the_search(self):
-        reply = Reply("TO: user\nSee https://a.example/page for more.")
-        reply.sources = [{"title": "B", "url": "https://b.example"}, {"title": "A", "url": "https://a.example/page"}]
-        talk = self.talk(reply)
-        talk.say_user("@researcher look")
-        await talk.job
+        pages = [{"title": "B", "url": "https://b.example"}, {"title": "A", "url": "https://a.example/page"}]
+
+        async def search(query):
+            return "text about " + query, pages, "DuckDuckGo"
+
+        talk = self.talk("SEARCH: tea", "TO: user\nSee https://a.example/page for more.")
+        with mock.patch.object(internet, "search", search):
+            talk.say_user("@researcher look")
+            await talk.job
         self.assertEqual(talk.messages[-1]["sources"], [{"title": "A", "url": "https://a.example/page"}])
 
     async def test_memory_survives_a_restart_and_new_chat(self):

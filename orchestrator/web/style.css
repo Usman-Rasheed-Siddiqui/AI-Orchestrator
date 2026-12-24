@@ -169,6 +169,8 @@ dialog label input { margin: 6px 0 0; font-weight: 400; }
 dialog h3 { margin: 4px 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
 dialog .check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 dialog .check input { width: auto; margin: 0; }
+dialog .agent { margin-bottom: 14px; }
+dialog .agent label { margin-bottom: 6px; }
 .row.end { justify-content: flex-end; }
 
 /* Tablet and small laptop workspace */

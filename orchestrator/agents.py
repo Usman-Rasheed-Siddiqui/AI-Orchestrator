@@ -8,7 +8,6 @@ from .providers import PROVIDERS
 ROLES = ("planner", "coder", "reviewer")
 RESERVED = {"you", "user", "system", "memory", "everyone", "all"}
 NEW_AGENT = "provider: gemini\nmodel: gemini-3.5-flash-lite\nfallback: groq/openai/gpt-oss-20b\n"
-NEW_SEARCHER = "provider: groq\nmodel: openai/gpt-oss-20b\nfallback: groq/openai/gpt-oss-120b\nsearch: yes\n"
 
 
 @dataclass
@@ -19,7 +18,7 @@ class Agent:
     instructions: str
     fallback: str = ""   # provider/model to use when the first one fails; several are split by commas
     about: str = ""      # one line that tells teammates when to ask this agent
-    search: bool = False # may search the web
+    internet: bool = False  # may search and read the web
 
     @property
     def models(self):
@@ -45,16 +44,19 @@ def load_agent(folder, name):
         raise ValueError(f"{name}.md needs a provider ({', '.join(PROVIDERS)}) and a model")
     agent = Agent(
         name, header["provider"], header["model"], instructions, header.get("fallback", ""),
-        header.get("about", ""), header.get("search", "").lower() == "yes",
+        header.get("about", ""), header.get("internet", "").lower() == "yes",
     )
     if any(provider not in PROVIDERS or not model for provider, model in agent.models):
         raise ValueError(f"{name}.md: fallback must look like groq/openai/gpt-oss-120b")
     return agent
 
 
-def save_instructions(folder, name, instructions):
-    """Replace what the agent is told. Its header stays as it is."""
+def save_instructions(folder, name, instructions, internet=None):
+    """Replace what the agent is told. The header stays, apart from the internet switch if one is given."""
     head, _ = _read(folder, name)
+    if internet is not None:
+        lines = [line for line in head.strip().splitlines() if not line.startswith("internet:")]
+        head = "\n" + "\n".join(lines + [f"internet: {'yes' if internet else 'no'}"]) + "\n"
     (Path(folder) / f"{name}.md").write_text(f"---{head}---\n{instructions.strip()}\n", encoding="utf-8")
 
 
@@ -70,7 +72,7 @@ def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def add_agent(folder, name, instructions, search=False):
+def add_agent(folder, name, instructions, internet=True):
     key = slug(name)
     if not key or len(key) > 24 or key in RESERVED or PureWindowsPath(key).is_reserved():
         raise ValueError("Choose another name: 1 to 24 English letters or numbers, such as Fact Checker.")
@@ -80,7 +82,7 @@ def add_agent(folder, name, instructions, search=False):
     about = " ".join(instructions.split()).replace("---", "-")
     about = about if len(about) <= 140 else about[:139] + "…"
     path.write_text(
-        f"---\n{NEW_SEARCHER if search else NEW_AGENT}about: {about}\n---\n{instructions.strip()}\n",
+        f"---\n{NEW_AGENT}about: {about}\ninternet: {'yes' if internet else 'no'}\n---\n{instructions.strip()}\n",
         encoding="utf-8",
     )
     return key

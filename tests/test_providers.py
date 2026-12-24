@@ -70,16 +70,10 @@ class ProvidersTest(unittest.IsolatedAsyncioTestCase):
         error = await self.failure()
         self.assertEqual((str(error), error.wait), ("Groq is overloaded right now.", None))
 
-    async def test_search_is_requested_and_pages_come_back(self):
-        pages = [{"title": "A", "url": "https://a.example"}, {"title": "Bad", "url": "javascript:alert(1)"}]
-        message = {"role": "assistant", "content": "Found it.",
-                   "executed_tools": [{"type": "browser_search", "search_results": {"results": pages}}, {"type": "x"}]}
-        self.replies = [(200, {}, {"choices": [{"index": 0, "message": message}]})] * 2
-        text = await chat("groq", "x", "system", "prompt", search=True)
-        self.assertEqual(self.sent["tools"], [{"type": "browser_search"}])
-        self.assertEqual((text, text.sources), ("Found it.", pages[:1]))
-        await chat("groq", "x", "system", "prompt")
-        self.assertNotIn("tools", self.sent)
+    async def test_garbled_reply_is_tried_again(self):
+        good = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "Hi."}}]}
+        self.replies = [(400, {}, {"error": {"message": "Parsing failed."}}), (200, {}, good)]
+        self.assertEqual(await chat("groq", "x", "system", "prompt"), "Hi.")
 
     def test_wait_formats(self):
         for text, seconds in [("try again in 1h2m3s", 3723), ("try again in 7m12.5s", 432.5),

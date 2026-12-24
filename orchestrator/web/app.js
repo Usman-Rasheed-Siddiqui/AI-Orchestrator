@@ -187,7 +187,7 @@ function renderTalk() {
         })) send('talk_remove_agent', { name: agent.name });
       };
       actions.append(mention, remove);
-      meta.append(make('span', '', agent.search ? 'Searches the web' : ''), actions);
+      meta.append(make('span', '', agent.internet ? 'Uses the internet' : ''), actions);
       item.append(name, make('p', '', agent.about || agent.instructions), meta);
       return item;
     }));
@@ -302,7 +302,14 @@ function openDialog(id) {
       area.defaultValue = agent.instructions;
       area.dataset.action = action;
       label.append(area);
-      return label;
+      const box = make('input');
+      box.type = 'checkbox';
+      box.defaultChecked = agent.internet;
+      const toggle = make('label', 'check');
+      toggle.append(box, 'Can use the internet');
+      const row = make('div', 'agent');
+      row.append(label, toggle);
+      return row;
     })];
     $('#agentFields').replaceChildren(
       ...fields('Build', state?.agents || [], 'save_agent'),
@@ -312,14 +319,18 @@ function openDialog(id) {
   document.getElementById(id).showModal();
 }
 $('#agentsForm').onsubmit = () => {
-  $$('#agentFields textarea').forEach((area) => {
-    if (area.value !== area.defaultValue) send(area.dataset.action, { name: area.name, text: area.value });
+  $$('#agentFields .agent').forEach((row) => {
+    const area = row.querySelector('textarea');
+    const box = row.querySelector('input');
+    if (area.value !== area.defaultValue || box.checked !== box.defaultChecked) {
+      send(area.dataset.action, { name: area.name, text: area.value, internet: box.checked });
+    }
   });
 };
 $('#agentCancel').onclick = () => $('#newAgentDialog').close();
 $('#newAgentForm').onsubmit = () => {
   send('talk_add_agent', {
-    name: $('#agentName').value, text: $('#agentJob').value, search: $('#agentSearch').checked,
+    name: $('#agentName').value, text: $('#agentJob').value, internet: $('#agentInternet').checked,
   });
 };
 $('#folderDialog form').onsubmit = () => {

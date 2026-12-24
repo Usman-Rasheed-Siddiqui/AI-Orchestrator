@@ -7,13 +7,14 @@ from .agents import load_agent
 from .files import Workspace, diff
 from .memory import Memory
 from .providers import ModelError, chat
-from .runner import Runner
+from .runner import FOUND, Runner
 
 MAX_FIXES = 3
 MAX_CALLS = 30
 CONTEXT_CHARS = 40_000   # files shown to the coder
 REVIEW_CHARS = 16_000    # smaller: Groq's free tier limits tokens per minute
 NOTES_CHARS = 3_000      # shared memory shown to the planner
+WEB_CHARS = 4_000        # of what the coder looked up, shown to the reviewer
 
 PLAN_FORMAT = 'Reply with only JSON: {"message": "one short sentence", "tasks": ["task", "task"]}'
 REPLAN_FORMAT = (
@@ -84,6 +85,7 @@ class Engine(Runner):
         self.history = []      # per task: {"task": id, "files": {name: [before, after]}}
         self.next_id = 1
         self.calls = 0
+        self.links, self.lookups = set(), 0
         self.summary_due = False   # work was approved since the last summary
         self.status = "idle"   # idle | running | pausing | paused | stopped
         self.working = ""
@@ -230,6 +232,11 @@ class Engine(Runner):
                 return
             await self._work(task)
 
+    def _spend(self):
+        if self.calls >= MAX_CALLS:
+            raise RuntimeError(f"reached the limit of {MAX_CALLS} model calls. Press Resume to allow more.")
+        self.calls += 1
+
     async def _ask(self, role, prompt, parse):
         """One agent turn. Retries once if the reply has the wrong shape."""
         agent = load_agent(self.agents_dir, role)
@@ -237,9 +244,7 @@ class Engine(Runner):
         self.notify()
         problem = ""
         for _ in range(2):
-            if self.calls >= MAX_CALLS:
-                raise RuntimeError(f"reached the limit of {MAX_CALLS} model calls. Press Resume to allow more.")
-            self.calls += 1
+            self._spend()
             text = await self._call(agent, prompt + problem)
             try:
                 result = parse(text)
@@ -250,6 +255,7 @@ class Engine(Runner):
         raise RuntimeError(f"the {role} did not reply in the expected format")
 
     async def _plan(self):
+        self.lookups = 0
         notes = self.memory.notes[-NOTES_CHARS:]
         background = f"Background from the team's shared memory (may not apply):\n{notes}\n\n" if notes else ""
         prompt = (
@@ -269,6 +275,7 @@ class Engine(Runner):
         self.say("planner", message or f"I split this into {len(titles)} tasks.")
 
     async def _replan(self):
+        self.lookups = 0
         said = list(self.pending)
         todo = [t for t in self.tasks if t["state"] != "done"]
         prompt = (
@@ -299,6 +306,7 @@ class Engine(Runner):
     async def _summarize(self):
         """The reviewer's closing message. The run still finishes if this fails."""
         self.summary_due = False
+        self.lookups = 0
         changed = [change["name"] for change in self.changes()]
         built = f"- Built in Build mode: {' '.join(self.goal.split())[:200]} (files: {', '.join(changed[:10])})"
         context, _ = self._context(changed, REVIEW_CHARS)
@@ -333,6 +341,7 @@ class Engine(Runner):
 
     async def _work(self, task):
         """One coder turn and one reviewer turn."""
+        self.lookups = 0
         task["state"] = "active"
         number = self.tasks.index(task) + 1
         entry = next((e for e in self.history if e["task"] == task["id"]), None)
@@ -349,6 +358,9 @@ class Engine(Runner):
         message, blocks = await self._ask("coder", prompt, parse_files)
         if task not in self.tasks or self.pending:
             return                      # the user changed things meanwhile
+        looked_up = f"{FOUND.format(text=self.web_text[:WEB_CHARS])}\n\n" if self.web_text else ""
+        if looked_up:
+            looked_up = "The coder had this from the web.\n" + looked_up.replace("You looked this up. It is", "It is")
 
         written, refused = [], []
         for name, content in blocks:
@@ -383,7 +395,7 @@ class Engine(Runner):
         review_context, _ = self._context(changed + others, REVIEW_CHARS)
         prompt = (
             f"Project:\n{self.goal}\n\nCurrent task:\n{task['title']}\n{task['note']}\n\n"
-            f"The coder said:\n{message[:600]}\n\nRefused writes: {refused}\n\n"
+            f"The coder said:\n{message[:600]}\n\nRefused writes: {refused}\n\n{looked_up}"
             f"Changed in this task: {changed}\n\nFiles in the folder:\n{review_context}\n\n{REVIEW_FORMAT}"
         )
         def parse(text):

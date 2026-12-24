@@ -3,7 +3,7 @@ import asyncio
 import os
 import re
 
-from openai import APIConnectionError, AsyncOpenAI, InternalServerError, RateLimitError
+from openai import APIConnectionError, AsyncOpenAI, BadRequestError, InternalServerError, RateLimitError
 
 PROVIDERS = {
     "gemini": ("GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/"),
@@ -12,6 +12,7 @@ PROVIDERS = {
 }
 NAMES = {"gemini": "Gemini", "groq": "Groq", "openrouter": "OpenRouter"}
 RETRY_PAUSE = 10
+GARBLED = ("parsing failed", "tool_use_failed", "tool choice is none")   # a model tried to use a tool it lacks
 WAIT_TEXT = re.compile(r"(?:try again|retry) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)(ms|s))?", re.I)
 
 
@@ -41,48 +42,29 @@ def wait_seconds(error):
     return RETRY_PAUSE
 
 
-class Reply(str):
-    """A model's text, plus the web pages its search found: [{"title", "url"}]."""
-    sources = ()
-
-
-def can_search(provider, model):
-    """Groq runs web searches itself for these models, on the normal free key."""
-    return provider == "groq" and model.startswith("openai/gpt-oss-")
-
-
-def found_pages(message):
-    pages = {}
-    for tool in getattr(message, "executed_tools", None) or []:
-        results = (tool.get("search_results") or {}).get("results") or []
-        for page in results:
-            if str(page.get("url", "")).startswith(("https://", "http://")):
-                pages.setdefault(page["url"], {"title": page.get("title") or page["url"], "url": page["url"]})
-    return list(pages.values())
-
-
-async def chat(provider, model, system, prompt, retries=1, search=False):
+async def chat(provider, model, system, prompt, retries=1):
     env_name, url = PROVIDERS[provider]
     name = NAMES.get(provider, provider)
     key = os.getenv(env_name)
     if not key:
         raise ModelError(f"{env_name} is missing from .env.")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-    extra = {"tools": [{"type": "browser_search"}], "reasoning_effort": "low"} if search else {}
     async with AsyncOpenAI(api_key=key, base_url=url, timeout=60, max_retries=0) as client:
         for attempt in range(retries + 1):
             try:
-                reply = await client.chat.completions.create(model=model, messages=messages, **extra)
-                message = reply.choices[0].message if reply.choices else None
-                if message and message.content:
-                    text = Reply(message.content)
-                    text.sources = found_pages(message)
+                reply = await client.chat.completions.create(model=model, messages=messages)
+                text = reply.choices[0].message.content if reply.choices else None
+                if text:
                     return text
                 problem = f"{name} sent an empty reply."
             except RateLimitError as error:
                 if "request too large" in str(error).lower():       # waiting would not help
                     raise ModelError(f"{name}'s free plan does not allow a request this large for {model}.") from error
                 raise ModelError(f"{name}'s free limit was reached.", wait_seconds(error)) from error
+            except BadRequestError as error:
+                if not any(sign in str(error).lower() for sign in GARBLED):
+                    raise ModelError(f"{name} ({model}) refused the request: {str(error)[:200]}") from error
+                problem = f"{name}'s model sent a reply that could not be read."
             except InternalServerError:
                 problem = f"{name} is overloaded right now."
             except APIConnectionError:

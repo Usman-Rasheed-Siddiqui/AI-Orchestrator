@@ -31,7 +31,7 @@ def create_app(agents_dir, folder, port):
                 errors.append(str(error))       # one bad file must not hide the others
                 continue
             agents.append({"name": name, "provider": agent.provider, "model": agent.model,
-                           "instructions": agent.instructions, "about": agent.about, "search": agent.search})
+                           "instructions": agent.instructions, "about": agent.about, "internet": agent.internet})
         return agents
 
     def snapshot():
@@ -59,6 +59,7 @@ def create_app(agents_dir, folder, port):
         action = data.get("action")
         text = str(data.get("text", "")).strip()
         task_id = data.get("id")
+        online = data.get("internet") if isinstance(data.get("internet"), bool) else None
         if action == "start" and text:
             engine.start(text)
         elif action == "say" and text:
@@ -80,7 +81,7 @@ def create_app(agents_dir, folder, port):
             engine.set_folder(path)
             talk.set_folder(path)
         elif action == "save_agent" and data.get("name") in ROLES and text:
-            save_instructions(agents_dir, data["name"], text)
+            save_instructions(agents_dir, data["name"], text, online)
         elif action in ("pause", "resume", "stop", "undo"):
             getattr(engine, action)()
         elif action == "talk_say" and text:
@@ -95,11 +96,11 @@ def create_app(agents_dir, folder, port):
             talk.memory.notes = text
         elif action == "talk_add_agent" and text:
             changed.set()
-            return {"added": add_agent(talkers, str(data.get("name", "")), text, data.get("search") is True)}
+            return {"added": add_agent(talkers, str(data.get("name", "")), text, online is not False)}
         elif action == "talk_remove_agent":
             remove_agent(talkers, data.get("name"))
         elif action == "talk_save_agent" and data.get("name") in team(talkers) and text:
-            save_instructions(talkers, data["name"], text)
+            save_instructions(talkers, data["name"], text, online)
         changed.set()
 
     @asynccontextmanager

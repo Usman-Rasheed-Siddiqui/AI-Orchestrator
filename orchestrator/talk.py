@@ -77,6 +77,7 @@ class Talk(Runner):
         self.speaker = ""        # who has the next turn
         self.lead = ""           # who answers the user this round
         self.turns = 0
+        self.links, self.lookups = set(), 0
         self.closing = False     # the user asked for a new chat
         self.status = "idle"
         self.notify()
@@ -100,6 +101,7 @@ class Talk(Runner):
         self.say("you", text, to=lead)
         self.speaker = self.lead = lead
         self.turns = 0
+        self.lookups = 0
         if not self.job:
             self._launch()
 
@@ -188,10 +190,10 @@ class Talk(Runner):
         )
         reply = await self._call(agent, prompt)
         receiver, text = parse_reply(reply, names)
-        pages = getattr(reply, "sources", ())
+        pages = list({page["url"]: page for page in self.found}.values())
         # Pages the agent mentions come first; the rest of the search results are mostly noise.
         used = [page for page in pages if page["url"].rstrip("/") in text]
-        return receiver, text or "(no answer)", (used or list(pages))[:MAX_SOURCES]
+        return receiver, text or "(no answer)", (used or pages)[:MAX_SOURCES]
 
     @staticmethod
     def _line(message):
